@@ -177,13 +177,31 @@ var INVITE=(function(){try{var p=new URLSearchParams(window.location.search);ret
 var FR=(navigator.language||'').indexOf('fr')===0;
 function T(f,e){return FR?f:e}
 var S={u:null,g:[],group:'',mode:'feed',conv:''};
+var PREF={lite:false,theme:'light'};
 function newToken(){return Array.from(crypto.getRandomValues(new Uint8Array(32)),function(n){return ('0'+n.toString(16)).slice(-2)}).join('')}
 var TOKEN;try{TOKEN=localStorage.getItem('bipoca')}catch(e){}
 if(!TOKEN){TOKEN=newToken();try{localStorage.setItem('bipoca',TOKEN)}catch(e){}}
+var GAS_EXEC_URL = 'https://script.google.com/macros/s/AKfycbxrjZFxFNEV_m9QdSMQKtPr3mh-OuhT3h-pew75PlyNz0-ghODRI62l11gAtD9H8vwO/exec';
 function rpc(name){
   var args=[].slice.call(arguments,1);
-  if(window.google&&google.script&&google.script.run){
-    return new Promise(function(ok,no){google.script.run.withSuccessHandler(ok).withFailureHandler(no).api(TOKEN,name,args)});
+  return new Promise(function(ok,no){
+    if(typeof google!=='undefined'&&google.script&&google.script.run){
+      google.script.run.withSuccessHandler(ok).withFailureHandler(no).api(TOKEN,name,args);
+      return;
+    }
+    fetch(GAS_EXEC_URL,{
+      method:'POST',
+      headers:{'Content-Type':'text/plain;charset=utf-8'},
+      body:JSON.stringify({token:TOKEN,name:name,args:args})
+    }).then(function(r){
+      if(!r.ok)throw new Error('HTTP '+r.status);
+      return r.json();
+    }).then(function(d){
+      if(d&&d.error)no(new Error(d.error));
+      else ok(d&&'result'in d?d.result:d);
+    }).catch(no);
+  });
+});
   }
   return fetch(API_URL,{
     method:'POST',
@@ -203,4 +221,70 @@ function val(id){return $(id).value}
 function html(id,h){$(id).innerHTML=h}
 function btn(action,id,label,alt){var tone=alt?'btn-outline-secondary':'btn-primary';if(/delete|delDm|leave|block|reject|decline|remove|suspend/i.test(action))tone='btn-danger';else if(/send|save|create|approve|join|answer|accept|publish|register|verify|invite|upload|update/i.test(action))tone='btn-success';return '<button type="button" class="btn '+tone+'" data-action="'+action+'" data-id="'+esc(id)+'">'+label+'</button>'}
 function attHTML(a){var kb=Math.max(1,Math.round(a.size/1024));if(/^(image|audio)\//.test(a.mimeType)){return /^image\//.test(a.mimeType)&&PREF.lite?'<div data-lazy="'+esc(a.id)+'">'+btn('loadImg',a.id,'🖼 '+T('Charger l’image','Load image')+' ('+kb+' Ko)',1)+'</div>':'<div data-file="'+esc(a.id)+'">…</div>'}return '<p>'+btn('download',a.id,'📎 '+esc(a.name)+' ('+kb+' Ko)',1)+'</p>'}
+function showMsg(text,ok){var el=$('msg');if(!el)return;el.textContent=text||'';el.className=ok?'ok':'';}
+function setActivity(on,hint){var el=$('bipocaActivity');if(!el)return;el.hidden=!on;if($('bipocaActivityHint'))$('bipocaActivityHint').textContent=hint||'';}
+function updateClock(){var el=$('deviceClock');if(!el)return;try{el.textContent=new Intl.DateTimeFormat(FR?'fr-FR':'en-US',{timeZone:'Africa/Maputo',dateStyle:'medium',timeStyle:'medium'}).format(new Date())+' · Africa/Maputo';}catch(e){el.textContent=new Date().toLocaleString();}}
+function applyTheme(){var dark=PREF.theme==='dark';document.documentElement.classList.toggle('dark',dark);try{localStorage.setItem('bipoca_theme',PREF.theme);}catch(e){}}
+function renderLogin(err){
+  clearTimeout(bootTimer);
+  var h='<section class="card hero"><div class="car"><div class="s on" style="background-image:url(https://img.lemde.fr/2022/08/19/0/2021/6600/4400/1440/960/60/0/f323894_1660914182946-pns-6406889.jpg)"></div><div class="t">'+T('Agir pour l’aide humanitaire','Acting for humanitarian aid')+'<span>'+T('Solidarité et entraide','Solidarity and mutual aid')+'</span></div></div>';
+  h+='<div class="card"><h2>'+T('Bienvenue','Welcome')+'</h2>';
+  if(err)h+='<div class="ann">'+esc(err)+'</div>';
+  h+='<form id="loginForm"><p><input id="loginEmail" type="email" class="wide" placeholder="'+T('Adresse e-mail','Email address')+'" required></p>';
+  h+='<p><input id="loginPass" type="password" class="wide" placeholder="'+T('Mot de passe','Password')+'" required></p>';
+  h+='<button type="submit" class="btn btn-primary wide">'+T('Connexion','Log in')+'</button></form>';
+  h+='<p style="margin-top:12px"><a class="lnk alt wide" style="text-align:center" href="'+esc(API_URL)+'" target="_blank" rel="noopener">'+T('Ouvrir l’accès direct Apps Script','Open direct Apps Script login')+'</a></p>';
+  h+='</div></section>';
+  html('app',h);
+  var form=$('loginForm');
+  if(form)form.addEventListener('submit',function(e){
+    e.preventDefault();
+    setActivity(true,T('Connexion en cours…','Signing in…'));
+    rpc('loginWithPassword',val('loginEmail').trim(),val('loginPass')).then(function(res){
+      setActivity(false);
+      if(res&&res.user){S.u=res.user;showMsg(T('Connecté','Signed in'),true);bootApp();}
+      else showMsg(T('Identifiants invalides','Invalid credentials'),false);
+    }).catch(function(ex){
+      setActivity(false);
+      showMsg(ex&&ex.message?ex.message:String(ex),false);
+    });
+  });
+}
+function renderApp(){
+  clearTimeout(bootTimer);
+  var u=S.u||{};
+  $('who').textContent=u.display_name||u.google_email||'';
+  var h='<div class="layout"><aside class="side">';
+  h+='<button class="nav on" data-action="nav" data-id="feed"><span>📰</span>'+T('Fil','Feed')+'</button>';
+  h+='<button class="nav" data-action="nav" data-id="dm"><span>💬</span>'+T('Messages','Messages')+'</button>';
+  h+='<button class="nav" data-action="nav" data-id="profile"><span>👤</span>'+T('Profil','Profile')+'</button>';
+  h+='</aside><section id="view" class="card"><h2>'+T('Tableau de bord','Dashboard')+'</h2><p class="meta">'+esc(u.google_email||'')+'</p></section></div>';
+  html('app',h);
+}
+function bootApp(){
+  try{PREF.theme=localStorage.getItem('bipoca_theme')||'light';}catch(e){}
+  applyTheme();
+  updateClock();
+  setInterval(updateClock,1000);
+  setActivity(true,T('Chargement de la session…','Loading session…'));
+  rpc('getAppState',INVITE).then(function(st){
+    clearTimeout(bootTimer);
+    setActivity(false);
+    if(st&&st.user){S.u=st.user;S.g=st.groups||[];renderApp();}
+    else renderLogin('');
+  }).catch(function(err){
+    clearTimeout(bootTimer);
+    setActivity(false);
+    renderLogin(err&&err.message?err.message:String(err));
+  });
+}
+document.addEventListener('click',function(e){
+  var t=e.target.closest('[data-action]');
+  if(!t)return;
+  var act=t.getAttribute('data-action');
+  if(act==='theme'){PREF.theme=PREF.theme==='dark'?'light':'dark';applyTheme();}
+  else if(act==='nav'){var id=t.getAttribute('data-id');document.querySelectorAll('.nav').forEach(function(n){n.classList.toggle('on',n.getAttribute('data-id')===id)});html('view','<h2>'+esc(id.toUpperCase())+'</h2><p class="meta">'+T('Section prête','Section ready')+'</p>');}
+});
+if($('publicContact'))$('publicContact').addEventListener('click',function(){showMsg(T('Contact via l’application Apps Script','Contact via Apps Script app'),true);});
+bootApp();
 </script></body></html>
